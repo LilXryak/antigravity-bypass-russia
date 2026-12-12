@@ -3217,6 +3217,23 @@ mod tests {
         assert_eq!(restore_target(&target).unwrap(), PatchOutcome::AlreadyStock);
     }
     #[test]
+    fn x64_manager_gate_with_wide_stack_displacement_is_patched() {
+        // App 2.40.0 stores the eligibility result from `[rsp+0x90]`, which no
+        // longer fits a signed 1-byte displacement, so Go emits the 4-byte form.
+        let code = b"\x80\x78\x08\x00\x74\x47\x48\x8b\x94\x24\x90\x00\x00\x00\x48\x89\x50\x60";
+        let stock = pe_fixture(code, 0x8664);
+        let p = plan_binary(&stock, TargetKind::LanguageServer).unwrap();
+        assert_eq!((p.changes, p.existing), (1, 0));
+        assert_eq!(p.profile, "core-x64-v1");
+        let patched = &p.data[512..512 + code.len()];
+        assert_eq!(&patched[..6], MGR_GATE_X64_FIX);
+        // The store and its wide displacement are preserved byte-for-byte.
+        assert_eq!(&patched[6..], &code[6..]);
+        let again = plan_binary(&p.data, TargetKind::LanguageServer).unwrap();
+        assert_eq!((again.changes, again.existing), (0, 1));
+    }
+
+    #[test]
     fn binary_wildcards_match_linefeed_but_ambiguous_gates_are_rejected() {
         let bytes = b"\x48\x85\xc0\x0f\x84\x0a\x00\x00\x00\x80\x78\x08\x00\x0f\x85\x00\x00\x00\x00";
         assert!(regex_cli_x64_long_orig().is_match(bytes));

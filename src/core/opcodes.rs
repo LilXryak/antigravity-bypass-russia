@@ -2,9 +2,15 @@ use regex::bytes::Regex as BytesRegex;
 use regex::Regex as StrRegex;
 use std::sync::OnceLock;
 
-pub const MGR_GATE_X64_ORIG_REGEX: &str = r"(?s-u)\x80\x78\x08\x00\x74.\x48\x8b.\x24.\x48\x89.\x60";
+/// `cmp byte [rax+8],0; je` gating the eligibility result store. The store
+/// source is `mov r64,[rsp+disp]`: Go emits it with a 1-byte displacement when
+/// the offset fits (`48 8b 54 24 78`) and a 4-byte displacement when it does not
+/// (`48 8b 94 24 90 00 00 00`, seen in App 2.40.0). Match both so a larger stack
+/// frame does not silently drop the patch.
+pub const MGR_GATE_X64_ORIG_REGEX: &str =
+    r"(?s-u)\x80\x78\x08\x00\x74.\x48\x8b(?:[\x40-\x7f]\x24.|[\x80-\xbf]\x24....)\x48\x89.\x60";
 pub const MGR_GATE_X64_PATCHED_REGEX: &str =
-    r"(?s-u)\xc6\x40\x08\x01\x90\x90\x48\x8b.\x24.\x48\x89.\x60";
+    r"(?s-u)\xc6\x40\x08\x01\x90\x90\x48\x8b(?:[\x40-\x7f]\x24.|[\x80-\xbf]\x24....)\x48\x89.\x60";
 pub const MGR_GATE_X64_FIX: &[u8] = b"\xc6\x40\x08\x01\x90\x90";
 
 pub const MGR_GATE_ARM64_ORIG_REGEX: &str =
