@@ -7,9 +7,15 @@
 ### ⚡ Google Antigravity и Gemini в России без VPN
 **Убирает региональную блокировку одной кнопкой на Windows, macOS и Linux**
 
+> [!NOTE]
+> **Это форк** [vezlin1/antigravity-bypass-russia](https://github.com/vezlin1/antigravity-bypass-russia),
+> обновлённый для поддержки последней **Antigravity App 2.40.0** (исправлена сигнатура
+> x64-гейта региона под новый стековый кадр Go). Готовые сборки — в
+> [Releases](https://github.com/LilXryak/antigravity-bypass-russia/releases).
+
 [![Платформы](https://img.shields.io/badge/Платформа-Windows_•_macOS_•_Linux-0078D4.svg?style=flat-square&logo=linux&logoColor=white)](README.md)
 [![Сеть](https://img.shields.io/badge/Сеть-VPN_не_нужен-2ea44f.svg?style=flat-square&logo=shield&logoColor=white)](README.md)
-[![Размер](https://img.shields.io/badge/Размер-2.7_МБ_(Rust)-8A2BE2.svg?style=flat-square&logo=rust&logoColor=white)](https://github.com/vezlin1/antigravity-bypass-russia/releases)
+[![Размер](https://img.shields.io/badge/Размер-2.7_МБ_(Rust)-8A2BE2.svg?style=flat-square&logo=rust&logoColor=white)](https://github.com/LilXryak/antigravity-bypass-russia/releases)
 [![Лицензия](https://img.shields.io/badge/Лицензия-MIT-informational.svg?style=flat-square)](LICENSE)
 
 <p align="center">
@@ -64,7 +70,7 @@
 
 ### 🪟 Windows 10 / 11
 
-1. Скачайте [**`antigravity-bypass-windows.exe`**](https://github.com/vezlin1/antigravity-bypass-russia/releases/latest).
+1. Скачайте [**`antigravity-bypass-windows.exe`**](https://github.com/LilXryak/antigravity-bypass-russia/releases/latest).
 2. Запустите его двойным кликом и разрешите запуск от имени администратора.
 3. Нажмите **`1`** (**Включить обход**) и **Enter**.
 4. Когда появится «Готово», откроется Antigravity. Войдите в свой Google-аккаунт.
@@ -81,7 +87,7 @@
 
 1. Откройте **Терминал** и выполните:
    ```bash
-   curl -fsSL https://github.com/vezlin1/antigravity-bypass-russia/releases/latest/download/antigravity-bypass-macos.sh -o antigravity-bypass-macos.sh && chmod +x antigravity-bypass-macos.sh && ./antigravity-bypass-macos.sh
+   curl -fsSL https://github.com/LilXryak/antigravity-bypass-russia/releases/latest/download/antigravity-bypass-macos.sh -o antigravity-bypass-macos.sh && chmod +x antigravity-bypass-macos.sh && ./antigravity-bypass-macos.sh
    ```
 2. Нажмите **`1`** (**Включить обход**) и **Enter**. При необходимости утилита
    спросит пароль администратора.
@@ -90,7 +96,7 @@
 <details>
 <summary>Скачать скрипт вручную</summary>
 
-Скачайте [**`antigravity-bypass-macos.sh`**](https://github.com/vezlin1/antigravity-bypass-russia/releases/latest)
+Скачайте [**`antigravity-bypass-macos.sh`**](https://github.com/LilXryak/antigravity-bypass-russia/releases/latest)
 и запустите его в Терминале:
 ```bash
 chmod +x antigravity-bypass-macos.sh && ./antigravity-bypass-macos.sh
@@ -103,7 +109,7 @@ chmod +x antigravity-bypass-macos.sh && ./antigravity-bypass-macos.sh
 
 1. Выполните в терминале:
    ```bash
-   curl -fsSL https://raw.githubusercontent.com/vezlin1/antigravity-bypass-russia/main/scripts/install.sh | bash
+   curl -fsSL https://raw.githubusercontent.com/LilXryak/antigravity-bypass-russia/main/scripts/install.sh | bash
    ```
 2. Запустите утилиту командой `ag-bypass`.
 3. Нажмите **`1`** (**Включить обход**) и **Enter**.
@@ -112,7 +118,7 @@ chmod +x antigravity-bypass-macos.sh && ./antigravity-bypass-macos.sh
 <summary>Пакет .deb или отдельный файл</summary>
 
 **Пакет `.deb` (Ubuntu, Debian, Linux Mint).** Скачайте
-[**`antigravity-bypass-linux-x64.deb`**](https://github.com/vezlin1/antigravity-bypass-russia/releases/latest)
+[**`antigravity-bypass-linux-x64.deb`**](https://github.com/LilXryak/antigravity-bypass-russia/releases/latest)
 и установите:
 ```bash
 sudo dpkg -i antigravity-bypass-linux-x64.deb
@@ -121,10 +127,10 @@ sudo dpkg -i antigravity-bypass-linux-x64.deb
 **Отдельный файл:**
 ```bash
 # Обычный компьютер (x86_64)
-curl -fsSL https://github.com/vezlin1/antigravity-bypass-russia/releases/latest/download/antigravity-bypass-linux-x64 -o antigravity-bypass-russia && chmod +x antigravity-bypass-russia && ./antigravity-bypass-russia
+curl -fsSL https://github.com/LilXryak/antigravity-bypass-russia/releases/latest/download/antigravity-bypass-linux-x64 -o antigravity-bypass-russia && chmod +x antigravity-bypass-russia && ./antigravity-bypass-russia
 
 # ARM64 (Raspberry Pi, Asahi Linux, ARM-серверы)
-curl -fsSL https://github.com/vezlin1/antigravity-bypass-russia/releases/latest/download/antigravity-bypass-linux-arm64 -o antigravity-bypass-russia && chmod +x antigravity-bypass-russia && ./antigravity-bypass-russia
+curl -fsSL https://github.com/LilXryak/antigravity-bypass-russia/releases/latest/download/antigravity-bypass-linux-arm64 -o antigravity-bypass-russia && chmod +x antigravity-bypass-russia && ./antigravity-bypass-russia
 ```
 </details>
 
@@ -157,11 +163,11 @@ curl -fsSL https://github.com/vezlin1/antigravity-bypass-russia/releases/latest/
 
 ## 🆘 Если не работает
 
-1. Убедитесь, что у вас установлена [последняя версия утилиты](https://github.com/vezlin1/antigravity-bypass-russia/releases/latest) и ошибка не относится к [ограничениям аккаунта Google (`#3501`, `Verification Required`, `Quota`)](#account-errors).
+1. Убедитесь, что у вас установлена [последняя версия утилиты](https://github.com/LilXryak/antigravity-bypass-russia/releases/latest) и ошибка не относится к [ограничениям аккаунта Google (`#3501`, `Verification Required`, `Quota`)](#account-errors).
 2. Выберите **[5] Проверить подключение**. Утилита проверит связь с серверами Antigravity, Gemini/AI Studio, локальный DNS-релей, VPN и журнал ошибок модели.
 3. Закройте Antigravity и выберите **[1] Включить обход** ещё раз.
 4. Не помогло? Выберите **[7] Сохранить диагностику** и
-   [создайте обращение](https://github.com/vezlin1/antigravity-bypass-russia/issues/new/choose),
+   [создайте обращение](https://github.com/LilXryak/antigravity-bypass-russia/issues/new/choose),
    приложив этот файл. В нём нет паролей, токенов и текстов переписок.
 
 Если утилита показала ошибку, в ней уже написано, что случилось и что сделать.
@@ -247,7 +253,7 @@ DNS-провайдеры и `network.json` описаны в [docs/network-provi
 <details>
 <summary><b>Windows: запуск через PowerShell без .exe</b></summary>
 
-1. Скачайте [архив проекта](https://github.com/vezlin1/antigravity-bypass-russia/archive/refs/heads/main.zip)
+1. Скачайте [архив проекта](https://github.com/LilXryak/antigravity-bypass-russia/archive/refs/heads/main.zip)
    и распакуйте его.
 2. Запустите **PowerShell от имени администратора**, перейдите в папку проекта и выполните:
    ```powershell
@@ -274,7 +280,7 @@ sudo pacman -S base-devel openssl lsof iproute2 procps-ng psmisc
 
 Затем:
 ```bash
-git clone https://github.com/vezlin1/antigravity-bypass-russia.git
+git clone https://github.com/LilXryak/antigravity-bypass-russia.git
 cd antigravity-bypass-russia
 chmod +x scripts/unlock_and_restore.sh
 ./scripts/unlock_and_restore.sh
@@ -290,7 +296,7 @@ chmod +x scripts/unlock_and_restore.sh
 <summary><b>Сборка из исходников</b></summary>
 
 ```bash
-git clone https://github.com/vezlin1/antigravity-bypass-russia.git
+git clone https://github.com/LilXryak/antigravity-bypass-russia.git
 cd antigravity-bypass-russia
 cargo build --release
 ```
@@ -309,7 +315,10 @@ cargo build --release
 
 ## 🙏 Благодарности
 
-Проект вдохновлён наработками и идеями [confeden/Antigravity](https://github.com/confeden/Antigravity).
+- **Оригинальный автор** — [vezlin1](https://github.com/vezlin1) и все контрибьюторы
+  репозитория [vezlin1/antigravity-bypass-russia](https://github.com/vezlin1/antigravity-bypass-russia).
+  Этот форк лишь добавляет поддержку Antigravity App 2.40.0.
+- Проект вдохновлён наработками и идеями [confeden/Antigravity](https://github.com/confeden/Antigravity).
 
 ---
 

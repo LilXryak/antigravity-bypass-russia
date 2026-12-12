@@ -22,9 +22,9 @@ use std::{
 };
 
 pub const RELEASES_LATEST_URL: &str =
-    "https://github.com/vezlin1/antigravity-bypass-russia/releases/latest";
+    "https://github.com/LilXryak/antigravity-bypass-russia/releases/latest";
 pub const RELEASES_PAGE_URL: &str =
-    "https://github.com/vezlin1/antigravity-bypass-russia/releases";
+    "https://github.com/LilXryak/antigravity-bypass-russia/releases";
 pub const CACHE_FILE_NAME: &str = "update-check.json";
 pub const CACHE_TTL_SECS: u64 = 24 * 60 * 60;
 pub const CHECK_TIMEOUT: Duration = Duration::from_millis(1800);
