@@ -161,6 +161,142 @@ fn x64_manager_sites(bytes: &[u8]) -> Sites {
     pair_sites(bytes, regex_mgr_x64_orig(), regex_mgr_x64_patched())
 }
 
+/// A verified ARM64 manager/eligibility gate. Go's register allocator may pick
+/// different base/flag registers between releases (App 2.40 used `X0/W3`,
+/// App 2.41.2 and CLI 1.5.32 use `X3/W4`), so the patch bytes are derived from
+/// the decoded registers instead of matching one hardcoded register pair.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Arm64CoreGate {
+    offset: usize,
+    patched: bool,
+    fix: [u8; 8],
+}
+
+fn arm64_core_fix(rt: u8, rn: u8) -> [u8; 8] {
+    // MOV Wt, #1 ; STRB Wt, [Xn, #8]
+    let mov = 0x5280_0020u32 | u32::from(rt);
+    let strb = 0x3900_2000u32 | (u32::from(rn) << 5) | u32::from(rt);
+    let mut fix = [0u8; 8];
+    fix[..4].copy_from_slice(&mov.to_le_bytes());
+    fix[4..].copy_from_slice(&strb.to_le_bytes());
+    fix
+}
+
+fn arm64_byte_memory_imm8(word: u32, opcode: u32) -> Option<(u8, u8)> {
+    if (word & 0xFFC0_0000) == opcode && ((word >> 10) & 0xFFF) == 8 {
+        Some(((word & 31) as u8, ((word >> 5) & 31) as u8))
+    } else {
+        None
+    }
+}
+
+fn arm64_movz_w1(word: u32) -> Option<u8> {
+    if (word & 0xFFE0_0000) == 0x5280_0000 && ((word >> 5) & 0xFFFF) == 1 {
+        Some((word & 31) as u8)
+    } else {
+        None
+    }
+}
+
+fn arm64_is_tbz_bit0(word: u32, rt: u8) -> bool {
+    (word & 0xFFF8_001F) == (0x3600_0000 | u32::from(rt))
+}
+
+fn arm64_is_stp_pair_60(word: u32, rt: u8, rn: u8) -> bool {
+    // STP Xt, Xt+1, [Xn, #0x60]
+    (word & 0xFFC0_0000) == 0xA900_0000
+        && ((word >> 15) & 0x7F) == 0x60 / 8
+        && (word & 31) as u8 == rt
+        && ((word >> 10) & 31) as u8 == rt + 1
+        && ((word >> 5) & 31) as u8 == rn
+}
+
+fn arm64_core_gates(bytes: &[u8]) -> Vec<Arm64CoreGate> {
+    let words = bytes.len() / 4;
+    let word_at = |index: usize| -> u32 {
+        let at = index * 4;
+        u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
+    };
+    let mut gates = Vec::new();
+    let mut i = 0usize;
+    while i < words {
+        let word = word_at(i);
+        let mut found: Option<(usize, bool, u8, u8)> = None;
+        if let Some((rt, rn)) = arm64_byte_memory_imm8(word, 0x3940_0000) {
+            // LDRB Wt, [Xn, #8] ; TBZ Wt, #0, target ; 1-2 insns ; STP Xt, Xt+1, [Xn, #0x60]
+            if rt <= 29 && rn != 31 && i + 1 < words && arm64_is_tbz_bit0(word_at(i + 1), rt) {
+                for gap in 1..=2 {
+                    let stp = i + 2 + gap;
+                    if stp < words && arm64_is_stp_pair_60(word_at(stp), rt, rn) {
+                        found = Some((stp, false, rt, rn));
+                        break;
+                    }
+                }
+            }
+        } else if let Some(rt) = arm64_movz_w1(word) {
+            // Patched form: MOV Wt, #1 ; STRB Wt, [Xn, #8] ; 1-2 insns ; STP Xt, Xt+1, [Xn, #0x60]
+            if rt <= 29 && i + 1 < words {
+                if let Some((strb_rt, rn)) = arm64_byte_memory_imm8(word_at(i + 1), 0x3900_0000) {
+                    if strb_rt == rt && rn != 31 {
+                        for gap in 1..=2 {
+                            let stp = i + 2 + gap;
+                            if stp < words && arm64_is_stp_pair_60(word_at(stp), rt, rn) {
+                                found = Some((stp, true, rt, rn));
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some((stp, patched, rt, rn)) = found {
+            let fix = arm64_core_fix(rt, rn);
+            if patched {
+                debug_assert_eq!(&bytes[i * 4..i * 4 + 8], &fix);
+            }
+            gates.push(Arm64CoreGate {
+                offset: i * 4,
+                patched,
+                fix,
+            });
+            i = stp + 1;
+        } else {
+            i += 1;
+        }
+    }
+    gates
+}
+
+fn rewrite_arm64_core_gates(
+    output: &mut Cow<'_, [u8]>,
+    section_range: Range<usize>,
+    gates: &[Arm64CoreGate],
+    max_matches: usize,
+    mode: Mode,
+) -> Result<(usize, usize), String> {
+    if gates.len() > max_matches {
+        return Err("Неоднозначная машинная сигнатура; файл не изменён".into());
+    }
+    let stock = gates.iter().filter(|gate| !gate.patched).count();
+    let patched = gates.len() - stock;
+    if stock == 0 || mode == Mode::Count {
+        return Ok((stock, patched));
+    }
+    section_bytes(output, &section_range)?;
+    let bytes = &mut output.to_mut()[section_range];
+    for gate in gates.iter().filter(|gate| !gate.patched) {
+        let end = gate
+            .offset
+            .checked_add(gate.fix.len())
+            .ok_or("Смещение патча переполнено")?;
+        let slot = bytes
+            .get_mut(gate.offset..end)
+            .ok_or("Патч выходит за пределы секции")?;
+        slot.copy_from_slice(&gate.fix);
+    }
+    Ok((stock, patched))
+}
+
 /// Rewrites the stock sites of one section; the output is copied only when a
 /// stock site is actually rewritten.
 fn rewrite_sites(
@@ -574,19 +710,28 @@ fn cli_arm64_plan_details_target(bytes: &[u8], offset: usize, section_size: usiz
 /// cases are counted from patched bytes.
 #[cfg(test)]
 fn core_edit_touches_login(bytes: &[u8], core_offsets: &[usize], login_found: &[usize]) -> bool {
-    core_edit_touches_arm64_gates(bytes, core_offsets, login_found, &[])
+    let gates: Vec<_> = core_offsets
+        .iter()
+        .map(|&offset| Arm64CoreGate {
+            offset,
+            patched: false,
+            fix: <[u8; 8]>::try_from(MGR_GATE_ARM64_FIX).unwrap(),
+        })
+        .collect();
+    core_edit_touches_arm64_gates(bytes, &gates, login_found, &[])
 }
 
 fn core_edit_touches_arm64_gates(
     bytes: &[u8],
-    core_offsets: &[usize],
+    core_gates: &[Arm64CoreGate],
     login_found: &[usize],
     plan_found: &[usize],
 ) -> bool {
     const LOGIN_LEN: usize = 20;
     const PLAN_LEN: usize = 40;
-    core_offsets.iter().any(|&edit| {
-        let edit_end = edit + MGR_GATE_ARM64_FIX.len();
+    core_gates.iter().any(|gate| {
+        let edit = gate.offset;
+        let edit_end = edit + gate.fix.len();
         if login_found
             .iter()
             .any(|&login| login < edit_end && edit < login + LOGIN_LEN)
@@ -604,10 +749,10 @@ fn core_edit_touches_arm64_gates(
         };
         let mut window = window.to_vec();
         let at = edit - start;
-        if window.len() < at + MGR_GATE_ARM64_FIX.len() {
+        if window.len() < at + gate.fix.len() {
             return true;
         }
-        window[at..at + MGR_GATE_ARM64_FIX.len()].copy_from_slice(MGR_GATE_ARM64_FIX);
+        window[at..at + gate.fix.len()].copy_from_slice(&gate.fix);
         regex_cli_arm64_orig().is_match(&window)
             || regex_cli_arm64_patched().is_match(&window)
             || regex_cli_arm64_plan_orig().is_match(&window)
@@ -631,21 +776,15 @@ fn plan_arm64_cli<'a>(
             continue;
         };
         let range = section_range(offset, size)?;
+        if !section.address().is_multiple_of(4) {
+            return Err("Некорректные переходы или выравнивание agy ARM64; файл не изменён".into());
+        }
         let bytes = section_bytes(&output, &range)?;
         let login_stock_found: Vec<_> = regex_cli_arm64_orig().find_iter(bytes).collect();
         let login_patched_found: Vec<_> = regex_cli_arm64_patched().find_iter(bytes).collect();
         let plan_stock_found: Vec<_> = regex_cli_arm64_plan_orig().find_iter(bytes).collect();
         let plan_patched_found: Vec<_> = regex_cli_arm64_plan_patched().find_iter(bytes).collect();
-        let core_stock_found: Vec<_> = regex_mgr_arm64_orig().find_iter(bytes).collect();
-        let core_patched_found: Vec<_> = regex_mgr_arm64_patched().find_iter(bytes).collect();
-        if !section.address().is_multiple_of(4)
-            || core_stock_found
-                .iter()
-                .chain(&core_patched_found)
-                .any(|m| !m.start().is_multiple_of(4))
-        {
-            return Err("Некорректные переходы или выравнивание agy ARM64; файл не изменён".into());
-        }
+        let core_gates = arm64_core_gates(bytes);
         let sec_addr = i64::try_from(section.address()).map_err(|_| "Некорректный адрес секции")?;
         for m in login_stock_found.iter().chain(&login_patched_found) {
             let Some(details) = cli_arm64_login_details_target(m.as_bytes(), m.start(), bytes.len())
@@ -668,7 +807,11 @@ fn plan_arm64_cli<'a>(
         let starts = |found: &[regex::bytes::Match<'_>]| -> Vec<usize> {
             found.iter().map(|m| m.start()).collect()
         };
-        let core_offsets = starts(&core_stock_found);
+        let core_stock_gates: Vec<Arm64CoreGate> = core_gates
+            .iter()
+            .copied()
+            .filter(|gate| !gate.patched)
+            .collect();
         if mode == Mode::Count {
             let login_found: Vec<usize> = starts(&login_stock_found)
                 .into_iter()
@@ -678,23 +821,16 @@ fn plan_arm64_cli<'a>(
                 .into_iter()
                 .chain(starts(&plan_patched_found))
                 .collect();
-            if core_edit_touches_arm64_gates(bytes, &core_offsets, &login_found, &plan_found) {
+            if core_edit_touches_arm64_gates(bytes, &core_stock_gates, &login_found, &plan_found)
+            {
                 // Rare overlap: count from the patched bytes, as patching does.
                 return plan_arm64_cli(file, data, Mode::Apply);
             }
         }
-        let core_sites = (core_offsets, core_patched_found.len());
         let login_sites: Sites = (starts(&login_stock_found), login_patched_found.len());
         let plan_sites: Sites = (starts(&plan_stock_found), plan_patched_found.len());
-        let (stock, patched) = rewrite_sites(
-            &mut output,
-            range.clone(),
-            core_sites,
-            MGR_GATE_ARM64_FIX,
-            0,
-            1,
-            mode,
-        )?;
+        let (stock, patched) =
+            rewrite_arm64_core_gates(&mut output, range.clone(), &core_gates, 1, mode)?;
         core_stock += stock;
         core_patched += patched;
         // Re-search sign-in and plan gates in the bytes after a core edit.
@@ -775,10 +911,6 @@ fn plan_binary(data: &[u8], kind: TargetKind) -> Result<Plan<'_>, String> {
     plan_binary_with_cli_profile(data, kind, false)
 }
 
-fn arm64_manager_sites(bytes: &[u8]) -> Sites {
-    pair_sites(bytes, regex_mgr_arm64_orig(), regex_mgr_arm64_patched())
-}
-
 fn plan_binary_with_cli_profile(
     data: &[u8],
     kind: TargetKind,
@@ -802,25 +934,49 @@ fn plan_binary_mode(
         let gates = x64_cli_gates_in(&file, data)?.ok_or("Нет профиля agy x64")?;
         return plan_x64_cli(&file, data, legacy_cli, gates, mode);
     }
+    if file.architecture() == Architecture::Aarch64
+        && matches!(kind, TargetKind::LanguageServer | TargetKind::AgyCli)
+    {
+        let profile = if kind == TargetKind::LanguageServer {
+            "core-arm64-v1"
+        } else {
+            "agy-arm64-v1"
+        };
+        let mut output = Cow::Borrowed(data);
+        let (mut changes, mut existing) = (0, 0);
+        for section in file.sections().filter(|s| s.kind() == SectionKind::Text) {
+            let Some((offset, size)) = section.file_range() else {
+                continue;
+            };
+            let range = section_range(offset, size)?;
+            if !section.address().is_multiple_of(4) {
+                return Err(
+                    "Некорректные переходы или выравнивание agy ARM64; файл не изменён".into(),
+                );
+            }
+            let gates = arm64_core_gates(section_bytes(&output, &range)?);
+            let (c, p) = rewrite_arm64_core_gates(&mut output, range, &gates, 1, mode)?;
+            changes += c;
+            existing += p;
+        }
+        let total = changes + existing;
+        if total == 0 || total > 1 {
+            return Err(format!(
+                "Версия не поддерживается профилем {profile}: совпадений {total}. SHA-256 {DIGEST_PLACEHOLDER}",
+            ));
+        }
+        return Ok(Plan {
+            data: output,
+            changes,
+            existing,
+            profile: profile.into(),
+        });
+    }
     let (sites, fix, fix_at, max_matches, profile): (fn(&[u8]) -> Sites, _, _, _, _) =
         match (kind, file.architecture()) {
             (TargetKind::LanguageServer, Architecture::X86_64) => {
                 (x64_manager_sites, MGR_GATE_X64_FIX, 0, 1, "core-x64-v1")
             }
-            (TargetKind::LanguageServer, Architecture::Aarch64) => (
-                arm64_manager_sites,
-                MGR_GATE_ARM64_FIX,
-                0,
-                1,
-                "core-arm64-v1",
-            ),
-            (TargetKind::AgyCli, Architecture::Aarch64) => (
-                arm64_manager_sites,
-                MGR_GATE_ARM64_FIX,
-                0,
-                1,
-                "agy-arm64-v1",
-            ),
             _ => return Err("Нет профиля патча для этой архитектуры/компонента".into()),
         };
     let mut output = Cow::Borrowed(data);
@@ -1677,6 +1833,11 @@ fn has_any_patched_signature_in(file: &object::File<'_>, data: &[u8]) -> bool {
             return true;
         };
         if patterns.iter().any(|re| re.is_match(bytes)) {
+            return true;
+        }
+        if file.architecture() == Architecture::Aarch64
+            && arm64_core_gates(bytes).iter().any(|gate| gate.patched)
+        {
             return true;
         }
     }
@@ -2920,6 +3081,55 @@ mod tests {
     }
 
     #[test]
+    fn arm64_manager_gate_supports_new_register_allocation() {
+        // App 2.41.2 / CLI 1.5.32 keep the same gate but allocate base X3 and
+        // flag W4 instead of X0/W3.
+        const ARM64_CORE_V2: &[u8] =
+            b"\x64\x20\x40\x39\xa4\x01\x00\x36\xe4\x97\x49\xa9\x64\x14\x06\xa9";
+        assert_eq!(
+            arm64_core_fix(3, 0),
+            <[u8; 8]>::try_from(MGR_GATE_ARM64_FIX).unwrap()
+        );
+        assert_eq!(
+            arm64_core_fix(4, 3).as_slice(),
+            b"\x24\x00\x80\x52\x64\x20\x00\x39".as_slice()
+        );
+        let stock = arm64_cli_fixture(ARM64_CORE_V2);
+        let core = plan_binary(&stock, TargetKind::LanguageServer).unwrap();
+        assert_eq!(core.profile, "core-arm64-v1");
+        assert_eq!((core.changes, core.existing), (1, 0));
+        assert_eq!(&core.data[512..520], b"\x24\x00\x80\x52\x64\x20\x00\x39");
+        assert_eq!(&core.data[520..512 + 16], &ARM64_CORE_V2[8..]);
+        let repeated = plan_binary(&core.data, TargetKind::LanguageServer).unwrap();
+        assert_eq!((repeated.changes, repeated.existing), (0, 1));
+        assert_eq!(repeated.data, core.data);
+
+        let cli = plan_binary(&stock, TargetKind::AgyCli).unwrap();
+        assert_eq!(cli.profile, "agy-arm64-v2");
+        assert_eq!((cli.changes, cli.existing), (2, 0));
+        assert_eq!(&cli.data[512..520], b"\x24\x00\x80\x52\x64\x20\x00\x39");
+        let login = 512 + ARM64_LOGIN_OFFSET + CLI_GATE_ARM64_FIX_AT;
+        assert_eq!(&cli.data[login..login + 4], CLI_GATE_ARM64_FIX);
+        let repeated_cli = plan_binary(&cli.data, TargetKind::AgyCli).unwrap();
+        assert_eq!((repeated_cli.changes, repeated_cli.existing), (0, 2));
+
+        // A generalized match still requires the exact flag load, TBZ bit 0,
+        // and matching STP pair; altering any of them must not produce a patch.
+        let mut wrong_flag = stock.clone();
+        wrong_flag[512..512 + 4].copy_from_slice(&0x39402065u32.to_le_bytes()); // W5
+        assert!(plan_binary(&wrong_flag, TargetKind::LanguageServer).is_err());
+        let mut wrong_bit = stock.clone();
+        wrong_bit[512 + 4..512 + 8].copy_from_slice(&0x363801a4u32.to_le_bytes()); // bit 1
+        assert!(plan_binary(&wrong_bit, TargetKind::LanguageServer).is_err());
+        let mut wrong_pair = stock.clone();
+        wrong_pair[512 + 12..512 + 16].copy_from_slice(&0xa9061864u32.to_le_bytes()); // X4,X6
+        assert!(plan_binary(&wrong_pair, TargetKind::LanguageServer).is_err());
+        let mut wrong_base = stock.clone();
+        wrong_base[512 + 12..512 + 16].copy_from_slice(&0xa9061064u32.to_le_bytes()); // X2 base
+        assert!(plan_binary(&wrong_base, TargetKind::LanguageServer).is_err());
+    }
+
+    #[test]
     #[ignore = "set AGY_ARM64_FIXTURE to an extracted official agy binary"]
     fn official_arm64_cli_fixture_patches_login_and_migrates_v1() {
         let path = std::path::PathBuf::from(std::env::var("AGY_ARM64_FIXTURE").unwrap());
@@ -2946,9 +3156,11 @@ mod tests {
             let (start, size) = section.file_range().unwrap();
             let start = start as usize;
             let bytes = &stock[start..start + size as usize];
-            for m in regex_mgr_arm64_orig().find_iter(bytes) {
-                let at = start + m.start();
-                expected[at..at + MGR_GATE_ARM64_FIX.len()].copy_from_slice(MGR_GATE_ARM64_FIX);
+            for gate in arm64_core_gates(bytes) {
+                if !gate.patched {
+                    let at = start + gate.offset;
+                    expected[at..at + gate.fix.len()].copy_from_slice(&gate.fix);
+                }
             }
             for m in regex_cli_arm64_orig().find_iter(bytes) {
                 let at = start + m.start() + CLI_GATE_ARM64_FIX_AT;
@@ -3003,6 +3215,40 @@ mod tests {
             assert_eq!(restore_target(&target).unwrap(), PatchOutcome::Restored);
             assert_eq!(fs::read(&target.path).unwrap(), stock);
         }
+    }
+
+    #[test]
+    #[ignore = "set AGY_ARM64_LS_FIXTURE to an extracted official language_server binary"]
+    fn official_arm64_language_server_fixture_patches_detected_gate() {
+        let path = std::path::PathBuf::from(std::env::var("AGY_ARM64_LS_FIXTURE").unwrap());
+        let targets = crate::core::detector::find_targets_in_path(&path);
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].kind, TargetKind::LanguageServer);
+        let stock = fs::read(path).unwrap();
+        let patched = plan_binary(&stock, TargetKind::LanguageServer).unwrap();
+        if let Ok(expected_profile) = std::env::var("AGY_ARM64_LS_EXPECTED_PROFILE") {
+            assert_eq!(patched.profile, expected_profile);
+        }
+        assert_eq!((patched.changes, patched.existing), (1, 0));
+        let mut expected = stock.clone();
+        let file = object::File::parse(stock.as_slice()).unwrap();
+        let mut gates = 0usize;
+        for section in file.sections().filter(|s| s.kind() == SectionKind::Text) {
+            let (start, size) = section.file_range().unwrap();
+            let start = start as usize;
+            let bytes = &stock[start..start + size as usize];
+            for gate in arm64_core_gates(bytes) {
+                assert!(!gate.patched);
+                gates += 1;
+                let at = start + gate.offset;
+                expected[at..at + gate.fix.len()].copy_from_slice(&gate.fix);
+            }
+        }
+        assert_eq!(gates, 1);
+        assert_eq!(patched.data, expected);
+        let repeated = plan_binary(&patched.data, TargetKind::LanguageServer).unwrap();
+        assert_eq!((repeated.changes, repeated.existing), (0, 1));
+        assert_eq!(repeated.data, patched.data);
     }
 
     #[cfg(not(target_os = "macos"))]

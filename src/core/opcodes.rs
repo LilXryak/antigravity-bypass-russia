@@ -13,10 +13,15 @@ pub const MGR_GATE_X64_PATCHED_REGEX: &str =
     r"(?s-u)\xc6\x40\x08\x01\x90\x90\x48\x8b(?:[\x40-\x7f]\x24.|[\x80-\xbf]\x24....)\x48\x89.\x60";
 pub const MGR_GATE_X64_FIX: &[u8] = b"\xc6\x40\x08\x01\x90\x90";
 
+// Legacy fixed-register ARM64 manager gate (X0/W3). Kept for older binaries
+// and tests; current binaries are decoded dynamically by `arm64_core_gates`.
+#[allow(dead_code)]
 pub const MGR_GATE_ARM64_ORIG_REGEX: &str =
     r"(?s-u)\x03\x20\x40\x39[\x03\x23\x43\x63\x83\xa3\xc3\xe3]..\x36(?:....){1,2}\x03\x10\x06\xa9";
+#[allow(dead_code)]
 pub const MGR_GATE_ARM64_PATCHED_REGEX: &str =
     r"(?s-u)\x23\x00\x80\x52\x03\x20\x00\x39(?:....){1,2}\x03\x10\x06\xa9";
+#[allow(dead_code)]
 pub const MGR_GATE_ARM64_FIX: &[u8] = b"\x23\x00\x80\x52\x03\x20\x00\x39";
 
 /// CLI sign-in: CBNZ X1 (error), CBZ X0 (nil result), LDRB W2,[X0,#8],
@@ -74,11 +79,13 @@ pub fn regex_mgr_x64_patched() -> &'static BytesRegex {
     RE.get_or_init(|| BytesRegex::new(MGR_GATE_X64_PATCHED_REGEX).expect("Valid regex"))
 }
 #[inline]
+#[allow(dead_code)]
 pub fn regex_mgr_arm64_orig() -> &'static BytesRegex {
     static RE: OnceLock<BytesRegex> = OnceLock::new();
     RE.get_or_init(|| BytesRegex::new(MGR_GATE_ARM64_ORIG_REGEX).expect("Valid regex"))
 }
 #[inline]
+#[allow(dead_code)]
 pub fn regex_mgr_arm64_patched() -> &'static BytesRegex {
     static RE: OnceLock<BytesRegex> = OnceLock::new();
     RE.get_or_init(|| BytesRegex::new(MGR_GATE_ARM64_PATCHED_REGEX).expect("Valid regex"))

@@ -9,8 +9,10 @@
 
 > [!NOTE]
 > **Это форк** [vezlin1/antigravity-bypass-russia](https://github.com/vezlin1/antigravity-bypass-russia),
-> обновлённый для поддержки последней **Antigravity App 2.40.0** (исправлена сигнатура
-> x64-гейта региона под новый стековый кадр Go). Готовые сборки — в
+> обновлённый для поддержки актуальных **Antigravity App 2.41.2**, **IDE 2.10.0**,
+> расширения **VS Code 1.14.0** и **Antigravity CLI 1.5.32** на x64 и ARM64
+> (ARM64-гейты теперь декодируются по регистрам, а не по одной жёсткой сигнатуре).
+> Готовые сборки — в
 > [Releases](https://github.com/LilXryak/antigravity-bypass-russia/releases).
 
 [![Платформы](https://img.shields.io/badge/Платформа-Windows_•_macOS_•_Linux-0078D4.svg?style=flat-square&logo=linux&logoColor=white)](README.md)
@@ -154,18 +156,22 @@ curl -fsSL https://github.com/LilXryak/antigravity-bypass-russia/releases/latest
 | **2** | Настроить только файлы Antigravity, например после его обновления. |
 | **3** | Настроить только подключение, например после смены сети или провайдера. |
 | **4** | Указать, где установлен Antigravity, если утилита не нашла его сама. |
-| **5** | Проверить, есть ли связь с серверами Google. |
+| **5** | **Проверить подключение (Auto-Doctor).** Проверяет DNS/TLS/HTTP, службу, порт 53 и файлы клиентов, находит первопричину и предлагает безопасные автоисправления с резервной копией. |
 | **6** | **Отключить обход** и вернуть всё как было. |
 | **7** | Сохранить файл диагностики для обращения в поддержку. |
 | **0** | Выход. |
+
+В терминале Auto-Doctor доступен как `doctor` (полный отчёт),
+`doctor --json` (машиночитаемый отчёт для обращения) и `doctor --fix`
+(применить безопасные автоисправления с резервной копией).
 
 ---
 
 ## 🆘 Если не работает
 
 1. Убедитесь, что у вас установлена [последняя версия утилиты](https://github.com/LilXryak/antigravity-bypass-russia/releases/latest) и ошибка не относится к [ограничениям аккаунта Google (`#3501`, `Verification Required`, `Quota`)](#account-errors).
-2. Выберите **[5] Проверить подключение**. Утилита проверит связь с серверами Antigravity, Gemini/AI Studio, локальный DNS-релей, VPN и журнал ошибок модели.
-3. Закройте Antigravity и выберите **[1] Включить обход** ещё раз.
+2. Выберите **[5] Проверить подключение (Auto-Doctor)**. Утилита проверит связь с серверами Antigravity, Gemini/AI Studio, локальный DNS-релей, VPN, службу, порт 53, журнал ошибок модели и файлы клиентов, покажет первопричину и предложит безопасные автоисправления с резервной копией.
+3. Если Auto-Doctor предложил исправления, примените их (или выполните `doctor --fix`), закройте Antigravity и выберите **[1] Включить обход** ещё раз.
 4. Не помогло? Выберите **[7] Сохранить диагностику** и
    [создайте обращение](https://github.com/LilXryak/antigravity-bypass-russia/issues/new/choose),
    приложив этот файл. В нём нет паролей, токенов и текстов переписок.
@@ -307,8 +313,9 @@ cargo build --release
 <summary><b>Команды для терминала</b></summary>
 
 `antigravity-bypass-russia --help` покажет все команды. Основные: `unlock`
-(включить обход), `rollback` (отключить), `status`, `diagnostics` (проверить связь)
-и `report` (сохранить диагностику).
+(включить обход), `rollback` (отключить), `status`, `diagnostics` (проверить связь),
+`doctor` / `doctor --json` / `doctor --fix` (Auto-Doctor: диагностика и безопасный
+ремонт с резервной копией) и `report` (сохранить диагностику).
 </details>
 
 ---
@@ -317,7 +324,9 @@ cargo build --release
 
 - **Оригинальный автор** — [vezlin1](https://github.com/vezlin1) и все контрибьюторы
   репозитория [vezlin1/antigravity-bypass-russia](https://github.com/vezlin1/antigravity-bypass-russia).
-  Этот форк лишь добавляет поддержку Antigravity App 2.40.0.
+  Этот форк добавляет поддержку Antigravity App 2.41.2, IDE 2.10.0, расширения
+  VS Code 1.14.0 и Antigravity CLI 1.5.32, обобщённое декодирование ARM64-гейтов и
+  улучшенный Auto-Doctor.
 - Проект вдохновлён наработками и идеями [confeden/Antigravity](https://github.com/confeden/Antigravity).
 
 ---

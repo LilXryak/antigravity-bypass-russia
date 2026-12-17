@@ -108,6 +108,10 @@ pub enum FixAction {
         owners: Vec<String>,
         foreign_127_65_71_1: bool,
     },
+    /// Back up and reset a corrupt/unreadable `network.json` to validated defaults.
+    ResetInvalidNetworkConfig,
+    /// Back up and reset corrupt `manual-installations.json` to an empty path list.
+    ResetInvalidManualPaths,
 }
 
 impl FixAction {
@@ -205,6 +209,14 @@ impl FixAction {
                     "Только инструкция (процесс не завершается автоматически): показать путь и команду остановки для {who}"
                 )
             }
+            Self::ResetInvalidNetworkConfig => format!(
+                "Сбросить повреждённый network.json к проверенным DNS-настройкам по умолчанию в {} (исходный файл сохраняется в резервную копию)",
+                system::env::display_path(&config::path())
+            ),
+            Self::ResetInvalidManualPaths => format!(
+                "Сбросить повреждённый manual-installations.json к пустому списку в {} (исходный файл сохраняется в резервную копию; пути установки затем добавляются через пункт [4])",
+                system::env::display_path(&config::directory().join("manual-installations.json"))
+            ),
         }
     }
 }
@@ -513,6 +525,30 @@ pub fn analyze(report: &Value) -> DoctorReport {
             explanation_ru: "Каталог AntigravityBypass/network стал недоступен обычному пользователю (обычно после запуска через sudo).".into(),
             action_hint_ru: "Запустите безопасное восстановление владельца каталога через Auto-Doctor (--fix) или пункт [1].".into(),
             fix: Some(FixAction::RepairLogDirPermissions),
+        });
+    }
+
+    // 2b. Invalid user configuration files (diagnostics exports only status, never raw contents).
+    if checks["configuration"]["status"].as_str() == Some("unavailable") {
+        push_unique(&mut findings, Finding {
+            id: "invalid_network_config".into(),
+            zone: Zone::BypassBroken,
+            severity: Severity::Critical,
+            title_ru: "Файл настроек DNS network.json повреждён или недоступен".into(),
+            explanation_ru: "Утилита не может прочитать корректную конфигурацию DoH/UDP-провайдеров, поэтому обход и проверка DNS не запускаются.".into(),
+            action_hint_ru: "Сбросьте повреждённый network.json к проверенным значениям по умолчанию через Auto-Doctor (--fix, с резервной копией) и повторите пункт [1].".into(),
+            fix: Some(FixAction::ResetInvalidNetworkConfig),
+        });
+    }
+    if checks["manual_paths"]["status"].as_str() == Some("unavailable") {
+        push_unique(&mut findings, Finding {
+            id: "invalid_manual_paths".into(),
+            zone: Zone::UserEnvironment,
+            severity: Severity::Warning,
+            title_ru: "Файл ручных путей установки manual-installations.json повреждён".into(),
+            explanation_ru: "Сохранённые вручную пути установки Antigravity не читаются, поэтому утилита может не находить Antigravity в нестандартной папке.".into(),
+            action_hint_ru: "Сбросьте повреждённый manual-installations.json через Auto-Doctor (--fix, с резервной копией) и заново укажите папку Antigravity в пункте [4].".into(),
+            fix: Some(FixAction::ResetInvalidManualPaths),
         });
     }
 
@@ -1070,6 +1106,7 @@ pub fn analyze(report: &Value) -> DoctorReport {
     let mut unsupported_files: Vec<String> = Vec::new();
     let mut corrupt_files: Vec<String> = Vec::new();
     let mut partial_files: Vec<String> = Vec::new();
+    let mut profile_mismatch_files: Vec<String> = Vec::new();
     let mut stock_components: BTreeSet<String> = BTreeSet::new();
 
     if let Some(list) = installations["installations"].as_array() {
@@ -1094,6 +1131,34 @@ pub fn analyze(report: &Value) -> DoctorReport {
                         "Unknown" => {
                             if reason == "invalid_section" {
                                 corrupt_files.push(label);
+                            } else if reason == "profile_mismatch" {
+                                let mut details = Vec::new();
+                                if let Some(profile) = target["profile"].as_str() {
+                                    if !profile.is_empty() {
+                                        details.push(format!("профиль {profile}"));
+                                    }
+                                }
+                                let counts = &target["match_counts"];
+                                if let Some(matches) = counts["matches"].as_u64() {
+                                    details.push(format!("совпадений {matches}"));
+                                }
+                                if let Some(core) = counts["core"].as_u64() {
+                                    details.push(format!("core {core}"));
+                                }
+                                if let Some(login) = counts["login"].as_u64() {
+                                    details.push(format!("login {login}"));
+                                }
+                                let suffix = if details.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!("; {}", details.join(", "))
+                                };
+                                let base = if file_name.is_empty() {
+                                    component.to_owned()
+                                } else {
+                                    format!("{file_name} ({component}{suffix})")
+                                };
+                                profile_mismatch_files.push(base);
                             } else {
                                 unsupported_files.push(label);
                             }
@@ -1133,6 +1198,20 @@ pub fn analyze(report: &Value) -> DoctorReport {
             ),
             explanation_ru: "Google обновил код Antigravity / расширения, и текущий профиль патчера не распознал сигнатуру файла.".into(),
             action_hint_ru: "Скачайте свежую версию утилиты на GitHub Releases; если проблема сохраняется на последней версии — приложите отчёт [7] в шаблон «Новая версия клиента».".into(),
+            fix: None,
+        });
+    }
+    if !profile_mismatch_files.is_empty() {
+        push_unique(&mut findings, Finding {
+            id: "client_profile_mismatch".into(),
+            zone: Zone::UpstreamClient,
+            severity: Severity::Critical,
+            title_ru: format!(
+                "Профиль патчера не подтвердил структуру файла Antigravity: {}",
+                profile_mismatch_files.join(", ")
+            ),
+            explanation_ru: "Файл распознан частично: профиль нашёл не все ожидаемые сигнатуры (core/login или совпадений). Обычно это новая версия клиента либо смешанное состояние после стороннего патчера.".into(),
+            action_hint_ru: "Скачайте свежую версию утилиты на GitHub Releases; если файл ранее изменялся сторонней утилитой — переустановите Antigravity с официального сайта и повторите пункт [1].".into(),
             fix: None,
         });
     }
@@ -1701,6 +1780,75 @@ fn format_port53_guidance(owners: &[String], foreign_127_65_71_1: bool) -> Vec<S
     lines
 }
 
+fn default_network_config_bytes() -> Result<Vec<u8>, String> {
+    let defaults = net::config::Config::default();
+    net::config::validate(&defaults)?;
+    let mut bytes = serde_json::to_vec_pretty(&defaults).map_err(|e| e.to_string())?;
+    bytes.push(b'\n');
+    Ok(bytes)
+}
+
+fn reset_invalid_file_at(
+    path: &Path,
+    backup_dir: &Path,
+    backup_label: &str,
+    replacement: &[u8],
+    is_valid: impl Fn(&[u8]) -> bool,
+) -> Result<(bool, Option<PathBuf>), String> {
+    let original = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok((false, None)),
+        Err(err) => {
+            return Err(format!(
+                "Чтение {}: {err}",
+                system::env::display_path(path)
+            ))
+        }
+    };
+    if is_valid(&original) {
+        return Ok((false, None));
+    }
+    fs::create_dir_all(backup_dir).map_err(|e| e.to_string())?;
+    let ts = net::route_health::now_ms();
+    let backup_path = backup_dir.join(format!("{backup_label}-{ts}.json"));
+    system::fs_utils::robust_write_file(&backup_path, &original)?;
+    let _ = config::inherit_directory_owner(&backup_path);
+    system::fs_utils::guarded_write_file(path, Some(&original), Some(replacement))?;
+    let _ = config::inherit_directory_owner(path);
+    Ok((true, Some(backup_path)))
+}
+
+fn reset_invalid_network_config_at(
+    path: &Path,
+    backup_dir: &Path,
+) -> Result<(bool, Option<PathBuf>), String> {
+    let replacement = default_network_config_bytes()?;
+    reset_invalid_file_at(
+        path,
+        backup_dir,
+        "network-invalid-backup",
+        &replacement,
+        |bytes| {
+            serde_json::from_slice::<net::config::Config>(bytes)
+                .ok()
+                .is_some_and(|config_value| net::config::validate(&config_value).is_ok())
+        },
+    )
+}
+
+fn reset_invalid_manual_paths_at(
+    path: &Path,
+    backup_dir: &Path,
+) -> Result<(bool, Option<PathBuf>), String> {
+    reset_invalid_file_at(
+        path,
+        backup_dir,
+        "manual-installations-invalid-backup",
+        b"[]\n",
+        |bytes| serde_json::from_slice::<Vec<PathBuf>>(bytes).is_ok(),
+    )
+}
+
 /// Applies ONE explicitly chosen `FixAction`.
 /// Every mutating fix backs up / journals before modifying; `GuideForeignPort53` never kills processes.
 pub fn apply_fix(action: &FixAction) -> Result<FixOutcome, String> {
@@ -1915,6 +2063,41 @@ pub fn apply_fix(action: &FixAction) -> Result<FixOutcome, String> {
                 summary_ru: "Подготовлена ручная инструкция по освобождению UDP-порта 53 (процессы не изменялись)".into(),
                 details,
                 backup_path: None,
+            })
+        }
+        FixAction::ResetInvalidNetworkConfig => {
+            let path = config::path();
+            let (changed, backup_path) =
+                reset_invalid_network_config_at(&path, &config::directory())?;
+            Ok(FixOutcome {
+                action: action.clone(),
+                applied: changed,
+                summary_ru: if changed {
+                    "Повреждённый network.json сброшен к проверенным настройкам DNS по умолчанию; выполните пункт [1]"
+                        .into()
+                } else {
+                    "network.json корректен или отсутствует — сброс не требуется".into()
+                },
+                details: vec![format!("Файл: {}", system::env::display_path(&path))],
+                backup_path,
+            })
+        }
+        FixAction::ResetInvalidManualPaths => {
+            let path = config::directory().join("manual-installations.json");
+            let (changed, backup_path) =
+                reset_invalid_manual_paths_at(&path, &config::directory())?;
+            Ok(FixOutcome {
+                action: action.clone(),
+                applied: changed,
+                summary_ru: if changed {
+                    "Повреждённый manual-installations.json сброшен; при необходимости снова укажите папку Antigravity в пункте [4]"
+                        .into()
+                } else {
+                    "manual-installations.json корректен или отсутствует — сброс не требуется"
+                        .into()
+                },
+                details: vec![format!("Файл: {}", system::env::display_path(&path))],
+                backup_path,
             })
         }
     }
@@ -2705,5 +2888,97 @@ mod tests {
         assert!(report_out.contains("ИТОГ AUTO-DOCTOR"), "{report_out}");
         assert!(report_out.contains("[tun_vpn_fake_ip]"), "{report_out}");
         assert!(report_out.contains("240.x.x.x"), "{report_out}");
+    }
+
+    #[test]
+    fn invalid_config_and_manual_paths_findings_offer_safe_reset() {
+        let mut raw = healthy_baseline();
+        raw["checks"]["configuration"] = json!({"status": "unavailable"});
+        raw["checks"]["manual_paths"] = json!({"status": "unavailable"});
+
+        let report = analyze(&raw);
+        assert!(!report.healthy);
+        let config = report
+            .findings
+            .iter()
+            .find(|f| f.id == "invalid_network_config")
+            .unwrap();
+        assert_eq!(config.zone, Zone::BypassBroken);
+        assert_eq!(config.severity, Severity::Critical);
+        assert_eq!(config.fix, Some(FixAction::ResetInvalidNetworkConfig));
+        assert!(config.fix.as_ref().unwrap().is_mutating());
+
+        let manual = report
+            .findings
+            .iter()
+            .find(|f| f.id == "invalid_manual_paths")
+            .unwrap();
+        assert_eq!(manual.zone, Zone::UserEnvironment);
+        assert_eq!(manual.severity, Severity::Warning);
+        assert_eq!(manual.fix, Some(FixAction::ResetInvalidManualPaths));
+        assert!(manual.fix.as_ref().unwrap().is_mutating());
+    }
+
+    #[test]
+    fn profile_mismatch_reports_known_profile_and_match_counts() {
+        let mut raw = healthy_baseline();
+        raw["checks"]["installations"]["installations"][0]["targets"][0] = json!({
+            "component": "LanguageServer",
+            "patch_state": "Unknown",
+            "file_name": "language_server_linux_arm64",
+            "reason": "profile_mismatch",
+            "profile": "agy-arm64-v2",
+            "match_counts": {"core": 1, "login": 0}
+        });
+
+        let report = analyze(&raw);
+        assert!(!report.healthy);
+        assert!(!report
+            .findings
+            .iter()
+            .any(|f| f.id == "unsupported_client_version"));
+        let finding = report
+            .findings
+            .iter()
+            .find(|f| f.id == "client_profile_mismatch")
+            .unwrap();
+        assert_eq!(finding.zone, Zone::UpstreamClient);
+        assert_eq!(finding.severity, Severity::Critical);
+        assert!(finding.title_ru.contains("agy-arm64-v2"));
+        assert!(finding.title_ru.contains("core 1"));
+        assert!(finding.title_ru.contains("login 0"));
+        assert_eq!(finding.fix, None);
+    }
+
+    #[test]
+    fn invalid_config_and_manual_paths_reset_writes_backup_before_replacing() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let network = dir.path().join("network.json");
+        let original_network = b"{broken json";
+        fs::write(&network, original_network).unwrap();
+        let (changed, backup) = reset_invalid_network_config_at(&network, dir.path()).unwrap();
+        assert!(changed);
+        assert_eq!(fs::read(backup.unwrap()).unwrap(), original_network);
+        let expected = default_network_config_bytes().unwrap();
+        assert_eq!(fs::read(&network).unwrap(), expected);
+        let parsed: net::config::Config = serde_json::from_slice(&expected).unwrap();
+        assert!(net::config::validate(&parsed).is_ok());
+        let (changed_again, backup_again) =
+            reset_invalid_network_config_at(&network, dir.path()).unwrap();
+        assert!(!changed_again);
+        assert!(backup_again.is_none());
+
+        let manual = dir.path().join("manual-installations.json");
+        let original_manual = b"not-json";
+        fs::write(&manual, original_manual).unwrap();
+        let (changed, backup) = reset_invalid_manual_paths_at(&manual, dir.path()).unwrap();
+        assert!(changed);
+        assert_eq!(fs::read(backup.unwrap()).unwrap(), original_manual);
+        assert_eq!(fs::read(&manual).unwrap(), b"[]\n");
+        let (changed_again, backup_again) =
+            reset_invalid_manual_paths_at(&manual, dir.path()).unwrap();
+        assert!(!changed_again);
+        assert!(backup_again.is_none());
     }
 }
