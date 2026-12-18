@@ -165,6 +165,13 @@ curl -fsSL https://github.com/LilXryak/antigravity-bypass-russia/releases/latest
 `doctor --json` (машиночитаемый отчёт для обращения) и `doctor --fix`
 (применить безопасные автоисправления с резервной копией).
 
+> [!NOTE]
+> **Antigravity Manager (Windows).** Чтобы менеджер при запуске и смене аккаунта
+> запускал Antigravity через обход, выполните в терминале
+> `antigravity-bypass-russia manager install`. Проверить привязку —
+> `manager status`, вернуть прежние настройки — `manager remove`.
+> Подробности: [docs/details.md](docs/details.md#связка-с-antigravity-manager-windows).
+
 ---
 
 ## 🆘 Если не работает
@@ -315,7 +322,9 @@ cargo build --release
 `antigravity-bypass-russia --help` покажет все команды. Основные: `unlock`
 (включить обход), `rollback` (отключить), `status`, `diagnostics` (проверить связь),
 `doctor` / `doctor --json` / `doctor --fix` (Auto-Doctor: диагностика и безопасный
-ремонт с резервной копией) и `report` (сохранить диагностику).
+ремонт с резервной копией), `report` (сохранить диагностику) и
+`manager install` / `manager status` / `manager remove` (связка с Antigravity
+Manager в Windows; настройки применяются при следующем запуске или смене аккаунта).
 </details>
 
 ---

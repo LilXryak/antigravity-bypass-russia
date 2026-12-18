@@ -83,28 +83,49 @@ mod job_object {
     }
 }
 
-struct LaunchedApp {
+pub(super) struct LaunchedApp {
     child: Child,
     job: Option<job_object::ProcessJob>,
 }
 
 impl LaunchedApp {
-    fn has_active_processes(&self) -> bool {
+    pub(super) fn has_active_processes(&self) -> bool {
         self.job
             .as_ref()
             .and_then(job_object::ProcessJob::active_processes)
             .is_some_and(|count| count > 0)
     }
 
-    fn wait_until_tree_exits(mut self) -> Result<(), String> {
-        self.child.wait().map_err(|error| error.to_string())?;
+    pub(super) fn wait_until_tree_exits(mut self) -> Result<i32, String> {
+        let status = self.child.wait().map_err(|error| error.to_string())?;
         // Keep the local CONNECT proxy alive while child processes (e.g. Electron
         // workers or `language_server`) outlive the initial launcher PID (#70).
         while self.has_active_processes() {
             std::thread::sleep(Duration::from_millis(250));
         }
-        Ok(())
+        Ok(status.code().unwrap_or(0))
     }
+}
+
+/// Spawn a prepared command inside a Job Object and fail when it exits
+/// immediately without leaving any child process behind.
+pub(super) fn spawn_tracked(
+    command: &mut Command,
+    early_exit_message: &str,
+) -> Result<LaunchedApp, String> {
+    let job = job_object::ProcessJob::create();
+    let mut child = command.spawn().map_err(|e| e.to_string())?;
+    let assigned_job = job.filter(|j| j.assign(child.as_raw_handle()));
+    std::thread::sleep(Duration::from_millis(350));
+    let exited_early = child.try_wait().map_err(|e| e.to_string())?.is_some();
+    let launched = LaunchedApp {
+        child,
+        job: assigned_job,
+    };
+    if exited_early && !launched.has_active_processes() {
+        return Err(early_exit_message.to_string());
+    }
+    Ok(launched)
 }
 
 pub enum DesktopLaunch {
@@ -290,19 +311,10 @@ fn start() -> Result<LaunchedApp, String> {
             "https://daily-cloudcode-pa.googleapis.com",
         );
     }
-    let job = job_object::ProcessJob::create();
-    let mut child = command.spawn().map_err(|e| e.to_string())?;
-    let assigned_job = job.filter(|j| j.assign(child.as_raw_handle()));
-    std::thread::sleep(Duration::from_millis(350));
-    let exited_early = child.try_wait().map_err(|e| e.to_string())?.is_some();
-    let launched = LaunchedApp {
-        child,
-        job: assigned_job,
-    };
-    if exited_early && !launched.has_active_processes() {
-        return Err("Клиент завершил запуск, проверьте уже открытые экземпляры".into());
-    }
-    Ok(launched)
+    spawn_tracked(
+        &mut command,
+        "Клиент завершил запуск, проверьте уже открытые экземпляры",
+    )
 }
 
 pub fn run(args: &[OsString]) -> Result<(), String> {
@@ -352,7 +364,7 @@ pub fn run(args: &[OsString]) -> Result<(), String> {
             crate::net::relay::log_event(&format!("Подтверждение запуска CONNECT: {error}"));
         }
     }
-    started?.wait_until_tree_exits()?;
+    let _ = started?.wait_until_tree_exits()?;
     Ok(())
 }
 

@@ -20,6 +20,7 @@ fn print_help() {
           doctor        Автодиагностика и безопасный ремонт [--json | --fix]\n\
           report        Сохранить диагностику в JSON [необязательный каталог]\n\
           rollback      Отключить обход и восстановить сохранённые настройки\n\
+          manager       Связать обход с Antigravity Manager: manager install | remove | status\n\
           status        Отображение текущего статуса системы и выход\n\n\
         Опции:\n\
           -h, --help    Показать эту справку\n\
@@ -29,10 +30,30 @@ fn print_help() {
 }
 
 fn main() {
+    #[cfg(windows)]
+    let manager_launch = std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == std::ffi::OsStr::new(system::manager_config::FLAG));
+    #[cfg(windows)]
+    if manager_launch {
+        net::relay::detach_console();
+    }
     #[cfg(any(windows, unix))]
     if let Err(error) = system::user_context::initialize() {
         eprintln!("Не удалось определить профиль пользователя: {error}");
         std::process::exit(1);
+    }
+    #[cfg(windows)]
+    if manager_launch {
+        let parameters = system::user_context::args_os().skip(2).collect::<Vec<_>>();
+        match system::manager_launch::run(&parameters) {
+            Ok(code) => std::process::exit(code),
+            Err(error) => {
+                net::relay::log_event(&format!("Antigravity Manager launcher: {error}"));
+                system::manager_launch::report_error(&error);
+                std::process::exit(1);
+            }
+        }
     }
     let args: Vec<String> = system::env::args().collect();
     let command = args.get(1).map(String::as_str).unwrap_or("");
@@ -101,6 +122,7 @@ fn main() {
             | "restore"
             | "tune"
             | "--tune"
+            | "manager"
     ) {
         eprintln!("Неизвестная команда: {command}");
         std::process::exit(2);
@@ -108,7 +130,7 @@ fn main() {
     if args.len()
         > if matches!(
             command,
-            "patch-files" | "rollback" | "restore" | "report" | "doctor"
+            "patch-files" | "rollback" | "restore" | "report" | "doctor" | "manager"
         ) {
             3
         } else {
@@ -117,6 +139,10 @@ fn main() {
     {
         eprintln!("Лишние аргументы. См. --help");
         std::process::exit(2);
+    }
+    if command == "manager" {
+        let code = system::manager_config::cli(args.get(2).map(String::as_str));
+        std::process::exit(code);
     }
     if command == "status" {
         ui::dashboard::print_dashboard();

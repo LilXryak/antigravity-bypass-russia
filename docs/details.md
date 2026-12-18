@@ -72,6 +72,60 @@ VPN эти сайты снова передаются ему. После сме�
   аккаунта.
 - **Сообщение о квоте**: проверьте лимит модели.
 
+## Связка с Antigravity Manager (Windows)
+
+[Antigravity Manager](https://github.com/lbjlaq/Antigravity-Manager) запускает
+Antigravity сам и переключает аккаунты. У него нет хуков перед запуском, но есть
+настройки `antigravity_executable`, `antigravity_ide_executable` и
+`antigravity_args`. Утилита умеет прописать их на себя:
+
+```powershell
+antigravity-bypass-russia manager install
+antigravity-bypass-russia manager status
+antigravity-bypass-russia manager remove
+```
+
+`manager install`:
+
+- находит `gui_config.json` менеджера: `ABV_DATA_DIR` (если задана), затем путь из
+  файла `~/.antigravity_tools_location`, затем `~/.antigravity_tools/gui_config.json`;
+- копирует текущий исполняемый файл утилиты в
+  `%LOCALAPPDATA%\AntigravityBypassRussia\launchers\` под именами
+  `antigravity-bypass-russia-classic.exe` и `antigravity-bypass-russia-ide.exe`;
+- прописывает эти копии в `antigravity_executable` и `antigravity_ide_executable`,
+  а в начало `antigravity_args` добавляет `--manager-launch`, сохраняя прежние
+  аргументы;
+- увеличивает `config_revision` на 1 и не меняет остальные ключи (прокси,
+  аккаунты, промпты и т. д.);
+- сохраняет исходный конфиг в `manager-backup.json`, а прежние значения полей —
+  в `manager-install.json`.
+
+`manager status` только показывает привязку и ничего не записывает. `manager remove`
+возвращает прежние пути и аргументы (включая отсутствие поля или `null`) и удаляет
+копии лаунчеров. Если окно менеджера уже открыто, после `install`/`remove`
+перезагрузите его настройки: менеджер сверяет `config_revision` и не даст
+сохранить устаревший снимок поверх изменённого файла.
+
+При запуске или смене аккаунта менеджер вызывает лаунчер с `--manager-launch`.
+Лаунчер остаётся родителем настоящего Antigravity и определяет цель по имени
+копии: `-classic` — Antigravity App, `-ide` — Antigravity IDE (включая новые
+IDE, где файл называется `Antigravity.exe`). Перед стартом он без прав
+администратора проверяет готовность обхода: пропатченные файлы, правила NRPT,
+актуальную и запущенную фоновую службу, ответы DNS-релея и CONNECT при VPN.
+Если что-то не готово, лаунчер скрыто запускает `unlock` через UAC и после
+установки службы и файлов продолжает запуск. Уже запущенный настоящий клиент
+закрывается и перезапускается, чтобы получить локальный прокси. Клиент
+стартует с тем же локальным CONNECT-прокси, `--disable-quic`, PAC и переменными
+`HTTP_PROXY`/`HTTPS_PROXY`, что и при обычном запуске из меню; при VPN
+используется резервный маршрут daily. Лаунчер не удерживает глобальную
+блокировку экземпляра и не запускает собственное меню.
+
+После обновления утилиты выполните `manager install` ещё раз из нового файла:
+копии лаунчеров обновятся, а при первом запуске обновится и фоновая служба.
+Интеграция использует только документированные поля конфигурации и командную
+строку менеджера; код Antigravity Manager (лицензия CC BY-NC-SA 4.0) в этот
+MIT-проект не копируется.
+
 ## Диагностика и Auto-Doctor
 
 Команда `diagnostics` (или пункт **[5] Проверить подключение (Auto-Doctor)** в меню)
