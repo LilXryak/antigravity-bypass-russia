@@ -31,6 +31,10 @@ struct ReadinessSignals {
     service_running: bool,
     service_current: bool,
     relay_responsive: bool,
+    /// VPN is active and loopback DNS is blocked, so setup runs on the
+    /// verified hosts fallback instead of local NRPT rules.
+    vpn_hosts_fallback: bool,
+    hosts_pins_ready: bool,
     connect_required: bool,
     connect_enabled: bool,
 }
@@ -43,7 +47,7 @@ impl ReadinessSignals {
         if !self.all_targets_patched {
             return Err("файлы Antigravity не пропатчены");
         }
-        if !self.owned_relay_rules {
+        if !self.vpn_hosts_fallback && !self.owned_relay_rules {
             return Err("DNS-правила обхода не настроены");
         }
         if !self.no_retired_rules {
@@ -58,11 +62,31 @@ impl ReadinessSignals {
         if !self.relay_responsive {
             return Err("DNS-релей обхода не отвечает");
         }
+        if self.vpn_hosts_fallback && !self.hosts_pins_ready {
+            return Err("резервные адреса Antigravity в hosts не настроены");
+        }
         if self.connect_required && !self.connect_enabled {
             return Err("резервный канал CONNECT не включён");
         }
         Ok(())
     }
+}
+
+/// While a TUN VPN blocks loopback DNS, setup cannot install NRPT rules and
+/// falls back to verified hosts pins for the Antigravity agent hosts.
+fn hosts_pins_cover_agents(entries: &[(String, std::net::Ipv4Addr)]) -> bool {
+    let pinned: std::collections::BTreeSet<String> = entries
+        .iter()
+        .map(|(host, _)| host.trim().trim_end_matches('.').to_ascii_lowercase())
+        .collect();
+    crate::net::provider::NRPT_AGENT
+        .iter()
+        .filter(|host| **host != crate::net::provider::PRIMARY_CLOUD_CODE)
+        .all(|host| pinned.contains(*host))
+}
+
+fn hosts_fallback_ready() -> bool {
+    crate::net::hosts::owned_entries().is_ok_and(|entries| hosts_pins_cover_agents(&entries))
 }
 
 fn gather_signals(installs: &[PathBuf]) -> ReadinessSignals {
@@ -74,11 +98,18 @@ fn gather_signals(installs: &[PathBuf]) -> ReadinessSignals {
             .all(|target| check_target_state(target) == BinaryState::Patched);
     let nrpt = crate::net::nrpt::owned_nrpt_health();
     let listen_ip = crate::net::relay::listen_ipv4();
-    let relay_responsive = crate::net::wait_for_ready(Duration::from_millis(1500), |timeout| {
-        let timeout = timeout.min(PROBE_TIMEOUT);
-        crate::net::relay_ready_on(listen_ip, timeout)
-            && crate::net::relay_dns_health_on(listen_ip, timeout)
-    });
+    let vpn_hosts_fallback = windows_connect::fallback_available();
+    let relay_responsive = if vpn_hosts_fallback {
+        crate::net::wait_for_ready(Duration::from_millis(1500), |timeout| {
+            crate::net::relay_ready_on(listen_ip, timeout.min(PROBE_TIMEOUT))
+        })
+    } else {
+        crate::net::wait_for_ready(Duration::from_millis(1500), |timeout| {
+            let timeout = timeout.min(PROBE_TIMEOUT);
+            crate::net::relay_ready_on(listen_ip, timeout)
+                && crate::net::relay_dns_health_on(listen_ip, timeout)
+        })
+    };
     let connect_required = windows_connect::vpn_present() || windows_connect::fallback_available();
     ReadinessSignals {
         has_targets,
@@ -88,6 +119,8 @@ fn gather_signals(installs: &[PathBuf]) -> ReadinessSignals {
         service_running: matches!(super::service::running_state(), Ok(true)),
         service_current: super::service::installed_matches_current() == Some(true),
         relay_responsive,
+        vpn_hosts_fallback,
+        hosts_pins_ready: vpn_hosts_fallback && hosts_fallback_ready(),
         connect_required,
         connect_enabled: windows_connect::enabled(),
     }
@@ -425,8 +458,21 @@ mod tests {
             service_running: true,
             service_current: true,
             relay_responsive: true,
+            vpn_hosts_fallback: false,
+            hosts_pins_ready: false,
             connect_required: false,
             connect_enabled: false,
+        }
+    }
+
+    fn vpn_fallback_signals() -> ReadinessSignals {
+        ReadinessSignals {
+            owned_relay_rules: false,
+            vpn_hosts_fallback: true,
+            hosts_pins_ready: true,
+            connect_required: true,
+            connect_enabled: true,
+            ..ready_signals()
         }
     }
 
@@ -470,6 +516,68 @@ mod tests {
             }
             assert_eq!(signals.ready().unwrap_err(), expected, "{field}");
         }
+    }
+
+    #[test]
+    fn vpn_hosts_fallback_replaces_nrpt_requirements() {
+        assert!(vpn_fallback_signals().ready().is_ok());
+
+        let mut signals = vpn_fallback_signals();
+        signals.hosts_pins_ready = false;
+        assert_eq!(
+            signals.ready().unwrap_err(),
+            "резервные адреса Antigravity в hosts не настроены"
+        );
+        signals.hosts_pins_ready = true;
+        signals.relay_responsive = false;
+        assert_eq!(signals.ready().unwrap_err(), "DNS-релей обхода не отвечает");
+        signals.relay_responsive = true;
+        signals.no_retired_rules = false;
+        assert_eq!(
+            signals.ready().unwrap_err(),
+            "обнаружены устаревшие DNS-правила обхода"
+        );
+        signals.no_retired_rules = true;
+        signals.connect_enabled = false;
+        assert_eq!(
+            signals.ready().unwrap_err(),
+            "резервный канал CONNECT не включён"
+        );
+        signals.connect_enabled = true;
+        signals.service_current = false;
+        assert_eq!(signals.ready().unwrap_err(), "фоновая DNS-служба устарела");
+        signals.service_current = true;
+        signals.all_targets_patched = false;
+        assert_eq!(
+            signals.ready().unwrap_err(),
+            "файлы Antigravity не пропатчены"
+        );
+    }
+
+    #[test]
+    fn vpn_hosts_pins_require_the_non_primary_agent_hosts() {
+        let ip = std::net::Ipv4Addr::new(198, 51, 100, 10);
+        let mut entries: Vec<(String, std::net::Ipv4Addr)> = crate::net::provider::NRPT_AGENT
+            .iter()
+            .filter(|host| **host != crate::net::provider::PRIMARY_CLOUD_CODE)
+            .map(|host| ((*host).to_string(), ip))
+            .collect();
+        assert!(hosts_pins_cover_agents(&entries));
+
+        entries.pop();
+        assert!(!hosts_pins_cover_agents(&entries));
+
+        entries.push(("aicode.googleapis.com.".into(), ip));
+        assert!(
+            hosts_pins_cover_agents(&entries),
+            "a trailing dot is normalized like Windows hosts parsing"
+        );
+
+        entries.push(("cloudcode-pa.googleapis.com".into(), ip));
+        assert!(
+            hosts_pins_cover_agents(&entries),
+            "the optional primary host may be present too"
+        );
     }
 
     #[test]
